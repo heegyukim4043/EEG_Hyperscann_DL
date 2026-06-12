@@ -152,6 +152,26 @@ class TrainerCoop:
         )
 
     # ------------------------------------------------------------------
+    def _inter_intra_means(self, A_feat: torch.Tensor):
+        c = self.n_ch_per
+        inter_blocks = [
+            A_feat[:, :c, c:2 * c],
+            A_feat[:, :c, 2 * c:3 * c],
+            A_feat[:, c:2 * c, :c],
+            A_feat[:, c:2 * c, 2 * c:3 * c],
+            A_feat[:, 2 * c:3 * c, :c],
+            A_feat[:, 2 * c:3 * c, c:2 * c],
+        ]
+        intra_blocks = [
+            A_feat[:, :c, :c],
+            A_feat[:, c:2 * c, c:2 * c],
+            A_feat[:, 2 * c:3 * c, 2 * c:3 * c],
+        ]
+        inter = torch.stack([b.mean(dim=[1, 2]) for b in inter_blocks], dim=1).mean(dim=1)
+        intra = torch.stack([b.mean(dim=[1, 2]) for b in intra_blocks], dim=1).mean(dim=1)
+        return inter, intra
+
+    # ------------------------------------------------------------------
     def _compute_losses(self, xw, y_next, y_coop):
         """
         xw:     [B, W, F]   input window
@@ -171,13 +191,8 @@ class TrainerCoop:
         forecast_loss = torch.sqrt(self.forecast_criterion(y_next, preds))
         recon_loss    = torch.sqrt(self.recon_criterion(xw, recons))
 
-        # ① Inter-brain contrast loss
-        #   During cooperation: A_feat[inter] should exceed A_feat[intra]
-        inter = A_feat[:, :self.n_ch_per, self.n_ch_per:].mean(dim=[1, 2])      # [B]
-        intra = (
-            A_feat[:, :self.n_ch_per, :self.n_ch_per].mean(dim=[1, 2]) +
-            A_feat[:, self.n_ch_per:, self.n_ch_per:].mean(dim=[1, 2])
-        ) / 2                                                                    # [B]
+        # Inter-brain contrast loss across all directed pair blocks.
+        inter, intra = self._inter_intra_means(A_feat)
         # support multi-label y_coop [B,3]: any pair cooperating → mask [B]
         if y_coop.dim() == 2:
             coop_mask = (y_coop > 0.5).any(dim=1).float()                        # [B]

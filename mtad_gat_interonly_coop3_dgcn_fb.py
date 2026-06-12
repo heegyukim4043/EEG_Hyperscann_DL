@@ -29,31 +29,41 @@ def _build_inter_mask(n_features: int, n_ch_per: int) -> torch.Tensor:
     return inter | diag
 
 
-class CoopHead3(nn.Module):
-    """Multi-label cooperation head for pair12 / pair13 / pair23."""
+class HybridCoopHead3(nn.Module):
+    """
+    Multi-label cooperation head for pair12 / pair13 / pair23.
 
-    def __init__(self, n_ch_per: int = 19, hidden: int = 64, dropout: float = 0.25):
+    Uses the temporal GRU state as the main detection representation and only a
+    compact pair-wise inter-brain attention summary from A_feat. This avoids
+    flattening 19x19 attention blocks directly into an MLP.
+    """
+
+    def __init__(
+        self,
+        gru_hid_dim: int,
+        n_ch_per: int = 19,
+        hidden: int = 64,
+        dropout: float = 0.25,
+    ):
         super().__init__()
-        in_dim = n_ch_per * n_ch_per
-        self.head12 = nn.Sequential(
-            nn.Flatten(), nn.Linear(in_dim, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, 1)
-        )
-        self.head13 = nn.Sequential(
-            nn.Flatten(), nn.Linear(in_dim, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, 1)
-        )
-        self.head23 = nn.Sequential(
-            nn.Flatten(), nn.Linear(in_dim, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, 1)
+        self.n_ch_per = n_ch_per
+        self.net = nn.Sequential(
+            nn.Linear(gru_hid_dim + 3, hidden),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden, 3),
         )
 
-    def forward(self, A_feat: torch.Tensor) -> torch.Tensor:
-        c = N_CH_PER
-        a12 = A_feat[:, :c, c : 2 * c]
-        a13 = A_feat[:, :c, 2 * c : 3 * c]
-        a23 = A_feat[:, c : 2 * c, 2 * c : 3 * c]
-        l12 = self.head12(a12)
-        l13 = self.head13(a13)
-        l23 = self.head23(a23)
-        return torch.cat([l12, l13, l23], dim=1)
+    def _attention_summary(self, A_feat: torch.Tensor) -> torch.Tensor:
+        c = self.n_ch_per
+        p12 = A_feat[:, :c, c : 2 * c].mean(dim=[1, 2])
+        p13 = A_feat[:, :c, 2 * c : 3 * c].mean(dim=[1, 2])
+        p23 = A_feat[:, c : 2 * c, 2 * c : 3 * c].mean(dim=[1, 2])
+        return torch.stack([p12, p13, p23], dim=1)
+
+    def forward(self, h_last: torch.Tensor, A_feat: torch.Tensor) -> torch.Tensor:
+        a_summary = self._attention_summary(A_feat)
+        return self.net(torch.cat([h_last, a_summary], dim=1))
 
 
 class DynamicGraphConvEncoder(nn.Module):
@@ -250,7 +260,12 @@ class MTAD_GAT_InterOnly_Coop3_DGCN_FB(nn.Module):
             )
         else:
             raise ValueError(f"Unsupported decoder_type: {decoder_type}")
-        self.coop_head = CoopHead3(n_ch_per=n_ch_per, hidden=coop_hidden, dropout=dropout)
+        self.coop_head = HybridCoopHead3(
+            gru_hid_dim=gru_hid_dim,
+            n_ch_per=n_ch_per,
+            hidden=coop_hidden,
+            dropout=dropout,
+        )
 
         self.last_band_weights = None
         self.last_dgcn_gate = None
@@ -346,5 +361,5 @@ class MTAD_GAT_InterOnly_Coop3_DGCN_FB(nn.Module):
 
         x_target = x_main[:, :, : self.out_dim]
         recons = self.recon_model(memory, x_target)
-        coop_logits = self.coop_head(a_feat)
+        coop_logits = self.coop_head(h_last, a_feat)
         return preds, recons, coop_logits, a_feat

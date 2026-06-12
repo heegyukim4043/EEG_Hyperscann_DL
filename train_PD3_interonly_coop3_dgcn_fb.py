@@ -424,6 +424,25 @@ class TrainerCoopFlexible(TrainerCoop):
             return torch.zeros((), device=self.device)
         return torch.stack(losses).mean()
 
+    def _inter_intra_means(self, A_feat: torch.Tensor):
+        c = self.n_ch_per
+        inter_blocks = [
+            A_feat[:, :c, c:2 * c],        # p1 -> p2
+            A_feat[:, :c, 2 * c:3 * c],    # p1 -> p3
+            A_feat[:, c:2 * c, :c],        # p2 -> p1
+            A_feat[:, c:2 * c, 2 * c:3 * c],  # p2 -> p3
+            A_feat[:, 2 * c:3 * c, :c],    # p3 -> p1
+            A_feat[:, 2 * c:3 * c, c:2 * c],  # p3 -> p2
+        ]
+        intra_blocks = [
+            A_feat[:, :c, :c],             # p1 -> p1
+            A_feat[:, c:2 * c, c:2 * c],   # p2 -> p2
+            A_feat[:, 2 * c:3 * c, 2 * c:3 * c],  # p3 -> p3
+        ]
+        inter = torch.stack([b.mean(dim=[1, 2]) for b in inter_blocks], dim=1).mean(dim=1)
+        intra = torch.stack([b.mean(dim=[1, 2]) for b in intra_blocks], dim=1).mean(dim=1)
+        return inter, intra
+
     def _compute_losses(self, xw, y_next, y_coop):
         preds, recons, coop_logits, A_feat = self.model(xw)
 
@@ -440,11 +459,7 @@ class TrainerCoopFlexible(TrainerCoop):
             xw_target = xw
         recon_loss = torch.sqrt(self.recon_criterion(xw_target, recons))
 
-        inter = A_feat[:, :self.n_ch_per, self.n_ch_per:].mean(dim=[1, 2])
-        intra = (
-            A_feat[:, :self.n_ch_per, :self.n_ch_per].mean(dim=[1, 2]) +
-            A_feat[:, self.n_ch_per:, self.n_ch_per:].mean(dim=[1, 2])
-        ) / 2
+        inter, intra = self._inter_intra_means(A_feat)
         if y_coop.dim() == 2:
             coop_mask = (y_coop > 0.5).any(dim=1).float()
         else:
