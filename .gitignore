@@ -1,0 +1,50 @@
+/venv/
+.venv/
+.venv39/
+__pycache__/
+.idea/
+.DS_Store
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+
+# Data and local preprocessing outputs
+datasets/
+datasets/data/processed/
+datasets/data/train/
+datasets/data/test/
+datasets/ServerMachineDataset/processed/
+
+# Experiment outputs, checkpoints, logs, and generated artifacts
+output/
+output_*/
+runs*/
+alignment_reports/
+conn_attn_compare*/
+plv_analysis*/
+plv_attn_compare*/
+*.log
+*.out
+*.err
+*/logs
+
+# Large or data-derived binary artifacts
+*.pkl
+*.npy
+*.npz
+*.pt
+*.pth
+*.mat
+*.h5
+*.hdf5
+
+# Generated tables/figures that may contain experiment-derived data
+*.csv
+*.png
+*.jpg
+*.jpeg
+*.pdf
+
+.ipynb_checkpoints/
